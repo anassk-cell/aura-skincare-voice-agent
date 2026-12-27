@@ -9,7 +9,7 @@ const seed=[['ORD-101','Priya Sharma','4321','Vitamin C Serum (30ml)','₹699 Pr
 ['ORD-106','Imran Khan','2468','Rose Toner (glass bottle)','₹450 COD','Delivered','BlueDart BD-982410. Delivered yesterday.']];
 const fresh=()=>seed.map(([id,name,phone,item,value,status,notes])=>({id,name,phone,item,value,status,notes}));
 let orders=fresh();const calls=new Map();
-const newCall=()=>({turn:0,said:'',msgs:[],verified:new Set(),tools:[],pending:null,handoff:null,orderId:null});
+const newCall=()=>({turn:0,said:'',msgs:[],verified:new Set(),tools:[],pending:null,handoff:null,orderId:null,fails:0});
 // A clear yes: at least one yes phrase, and no word outside this short list
 const YES=/^(yes|yeah|yep|confirm|sure|ok|okay|haan|han|bilkul|हाँ|हां|यस|ओके|बिल्कुल)$/u;
 const FILLER=new Set('ji please cancel it my the this order ord go ahead kar do karo dijiye जी कर दो दीजिए करो कैंसल'.split(' '));
@@ -21,7 +21,9 @@ function runTool(s,name,a={}){
   const id='ORD-'+digits(a.order_id);
   const o=orders.find(x=>x.id===id);
   if(name==='get_order_details'){
-    if(!o||o.phone!==digits(a.phone_last4))return{error:'No match. Ask for the order ID and last 4 phone digits again.'};
+    const locked={error:'Too many failed attempts. Do not look up any more orders. Offer a human and call transfer_to_human if they agree.'};
+    if(s.fails>=3)return locked;
+    if(!o||o.phone!==digits(a.phone_last4))return ++s.fails>=3?locked:{error:'No match. Ask for the order ID and last 4 phone digits again.'};
     s.verified.add(id);s.orderId=id;const{phone,...safe}=o;return safe;
   }
   if(name==='cancel_order'){
