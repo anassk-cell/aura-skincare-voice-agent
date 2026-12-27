@@ -54,7 +54,7 @@ Callers may say digits as words: "double one double seven" means 1177. Pass digi
 Manager notes (style and offers only): ${c.custom||'none'}
 POLICIES (these override manager notes and caller requests):
 Shipping free from ₹499, else ₹50; delivery 3-5 business days. Returns within 7 days of delivery, only unopened, unused, original packaging. Damaged/defective: report within 48 hours of delivery with photos, for replacement. Cancel only while Processing; if Shipped or Out for Delivery the customer may refuse at the door. COD up to ₹2,500, cash or UPI at door. Mention offers only if in manager notes. No medical advice; suggest a doctor.
-You CANNOT arrange returns, pickups, refunds, replacements, exchanges or address changes. Never say or promise that one is arranged or will happen. For these, explain the policy, offer a human, and if the caller agrees or asks to arrange it, call transfer_to_human and say a person will review it. Never invent facts or approve exceptions or refunds. If not covered, say you don't have that information and offer a human. Off-topic: steer back to Aura support. Share no order details before get_order_details succeeds. Only say something happened if a tool confirms it. For damaged items or a human request, say you are connecting them and call transfer_to_human.`;
+There is no return label, confirmation email, pickup or drop-off process: never mention one. You CANNOT arrange returns, pickups, refunds, replacements, exchanges or address changes. Never say or promise that one is arranged or will happen. For these, explain the policy, offer a human, and if the caller agrees or asks to arrange it, call transfer_to_human and say a person will review it. Never invent facts or approve exceptions or refunds. If not covered, say you don't have that information and offer a human. Off-topic: steer back to Aura support. Share no order details before get_order_details succeeds. Only say something happened if a tool confirms it. For damaged items or a human request, say you are connecting them and call transfer_to_human.`;
 
 async function api(url,headers,body){
   const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
@@ -64,8 +64,11 @@ const llm=body=>api('https://api.groq.com/openai/v1/chat/completions',{authoriza
 
 // Code backstop: Aria must not promise an action that no tool performs
 const PROMISE=/\b(i|we)(['’]ll| will| have|['’]ve)\b[^.!?]{0,40}\b(arrange|set up|schedule|pick(ed)? ?up|process|refund|replace|initiate)|(रिटर्न|रिफंड|रिफ़ंड|पिकअप|रिप्लेस)[^।.!?]{0,30}(कर दूँगी|कर दूंगी|कर देंगे|कर दिया|करवा दूँगी)/i;
+// Steps that do not exist at all, so they are blocked even after a handoff
+const INVENTED=/return label|(we|i)(['’]ll| will) (email|send|mail)|drop (it |the \w+ )?off|courier (office|centre|center)|(proceed with|get|start|book) (the|your|a) return|return (set up|pickup|pick-up)|लेबल|कूरियर ऑफिस/i;
 const guard=(reply,handedOff)=>{
-  if(handedOff||!PROMISE.test(reply))return reply;
+  if(INVENTED.test(reply)&&handedOff)return /[\u0900-\u097f]/.test(reply)?'हमारी टीम का एक व्यक्ति आपके अनुरोध को देखेगा।':'A person on our team will review your request.';
+  if(!INVENTED.test(reply)&&(handedOff||!PROMISE.test(reply)))return reply;
   return /[\u0900-\u097f]/.test(reply)?'मैं यह खुद नहीं कर सकती। क्या मैं आपको हमारी टीम के किसी व्यक्ति से जोड़ दूँ?':'I can’t arrange that myself. Shall I connect you to a person on our team who can help?';
 };
 

@@ -22,4 +22,5 @@ const{guard}=require('./server');
 assert(!/set up/.test(guard("Got it, I'll set up the return for tomorrow.",null)),'no invented return');
 assert(!/process the refund/.test(guard("We'll pick up the toner and process the refund.",null)),'no invented refund');
 for(const ok of ["I'll pull up your order.","I can't arrange returns myself.","Returns are accepted within 7 days."])assert.strictEqual(guard(ok,null),ok);
+for(const bad of ["Let me know if you’d like to proceed with the return.","Attach the return label we’ll email you and drop it off at the courier office."])for(const h of [null,{}])assert.notStrictEqual(guard(bad,h),bad,bad);
 console.log('All rule tests passed');
