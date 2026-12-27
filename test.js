@@ -24,3 +24,7 @@ assert(!/process the refund/.test(guard("We'll pick up the toner and process the
 for(const ok of ["I'll pull up your order.","I can't arrange returns myself.","Returns are accepted within 7 days."])assert.strictEqual(guard(ok,null),ok);
 for(const bad of ["Let me know if you’d like to proceed with the return.","Attach the return label we’ll email you and drop it off at the courier office."])for(const h of [null,{}])assert.notStrictEqual(guard(bad,h),bad,bad);
 console.log('All rule tests passed');
+
+{const a=require('assert'),{runTool,newCall}=require('./server'),s=newCall();
+for(let i=0;i<3;i++)runTool(s,'get_order_details',{order_id:'ORD-101',phone_last4:'0000'});
+a.ok(runTool(s,'get_order_details',{order_id:'ORD-101',phone_last4:'4321'}).error);console.log('Lockout test passed')}
