@@ -74,19 +74,30 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    checkHealth()
-      .then((info) => {
-        if (cancelled) return;
-        setBackendStatus(info?.gemini_configured === false ? 'no-key' : 'online');
-        setBackendModel(info?.model || '');
-      })
-      .catch(() => {
-        if (!cancelled) setBackendStatus('offline');
-      });
+    let timer;
+    // Free hosting sleeps when idle: keep retrying for about two minutes
+    const ping = (attempt) =>
+      checkHealth()
+        .then((info) => {
+          if (cancelled) return;
+          setBackendStatus(info?.gemini_configured === false ? 'no-key' : 'online');
+          setBackendModel(info?.model || '');
+          loadOrders();
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (attempt >= 12) {
+            setBackendStatus('offline');
+            return;
+          }
+          setBackendStatus('waking');
+          timer = setTimeout(() => ping(attempt + 1), 5000);
+        });
 
-    loadOrders();
+    ping(1);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [loadOrders]);
 
@@ -133,7 +144,9 @@ export default function App() {
         ? { dot: 'bg-amber-400', label: 'API Key Missing', cls: 'border-amber-500/30 bg-amber-500/10 text-amber-300' }
         : backendStatus === 'offline'
           ? { dot: 'bg-crimson', label: 'API Offline', cls: 'border-crimson/35 bg-crimson/10 text-red-300' }
-          : { dot: 'bg-gunmetal', label: 'Connecting…', cls: 'border-gunmetal/25 bg-surface text-gunmetal' };
+          : backendStatus === 'waking'
+            ? { dot: 'bg-amber-400', label: 'Server starting, please wait up to a minute…', cls: 'border-amber-500/30 bg-amber-500/10 text-amber-300' }
+            : { dot: 'bg-gunmetal', label: 'Connecting…', cls: 'border-gunmetal/25 bg-surface text-gunmetal' };
 
   return (
     <div className="min-h-screen bg-navy text-slate-100">

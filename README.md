@@ -1,5 +1,11 @@
 # Aria — Aura Skincare AI Voice Agent
 
+**Live app:** https://aura-skincare-voice-agent-gamma.vercel.app/ (use Chrome)
+
+The backend runs on a free server that sleeps when idle, so the first load can take about a minute.
+
+**Current limits:** Auto mode does not reliably recognise spoken Hindi (select Hindi instead), replies can take longer than 2 seconds, and voices depend on the browser and computer.
+
 A browser-based customer-support voice agent and manager control panel built for the DataStraw AI + Tech Intern assessment. Aria handles mock Aura Skincare support questions, looks up verified orders, cancels eligible orders only after confirmation, and creates a simulated human handoff when needed.
 
 ## What it includes

@@ -693,7 +693,7 @@ export function useVoiceAgent({ settings, onCallComplete, nextCallNumber, onOrde
           if (utterance && inCallRef.current) {
             processUserTurn(utterance);
           }
-        }, 1100);
+        }, 850);
       }
     };
 
