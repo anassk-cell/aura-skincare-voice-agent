@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import re
 import time
 from typing import Any
 
@@ -11,54 +10,50 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from data import ORDERS, reset_orders
 from prompts import build_system_prompt
 from tools import TOOL_FUNCTIONS, TOOL_MAP
-from confirmation import PendingCancellationStore, affirmative_confirmation
 
+# Load backend/.env regardless of the working directory uvicorn is launched from.
 load_dotenv(Path(__file__).resolve().parent / ".env")
-DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-MAX_TOOL_ROUNDS = 5
-VERIFIED: dict[str, dict[str, Any]] = {}  # conversation_id -> verified order
-PENDING_CANCELLATIONS = PendingCancellationStore(ttl_seconds=300)
-raw_origins = os.getenv("ALLOWED_ORIGINS", "").strip()
-allowed_origins = [item.strip() for item in raw_origins.split(",") if item.strip()] if raw_origins else ["*"]
 
-app = FastAPI(title="Aria — Aura Skincare Voice Agent API", version="1.1.0")
+DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+MAX_TOOL_ROUNDS = 5
+
+raw_origins = os.getenv("ALLOWED_ORIGINS", "").strip()
+allowed_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()] if raw_origins else ["*"]
+
+app = FastAPI(
+    title="Aria — Aura Skincare Voice Agent API",
+    version="1.0.0",
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    # Browsers reject Access-Control-Allow-Credentials: true with wildcard origin '*'.
     allow_credentials=bool(raw_origins),
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Accept"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
 class ChatMessage(BaseModel):
-    role: str
-    content: str = Field(max_length=6000)
-
-    @field_validator("role")
-    @classmethod
-    def valid_role(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        if normalized not in {"user", "assistant", "model"}:
-            raise ValueError("role must be user or assistant")
-        return normalized
+    role: str = Field(..., description="'user' or 'assistant'")
+    content: str = Field(..., description="Message text")
 
 
 class AgentConfig(BaseModel):
     tone: str = "Friendly"
     language: str = "Auto"
     reply_length: str = "Short"
-    custom_instructions: str = Field(default="", max_length=1200)
+    custom_instructions: str = ""
 
 
 class ChatRequest(BaseModel):
-    conversation_id: str = Field(min_length=8, max_length=100)
-    messages: list[ChatMessage] = Field(min_length=1, max_length=40)
+    messages: list[ChatMessage]
     config: AgentConfig = Field(default_factory=AgentConfig)
 
 
@@ -78,51 +73,78 @@ class ChatResponse(BaseModel):
 def _get_gemini_client() -> genai.Client:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
-        raise HTTPException(status_code=503, detail="Gemini API key is not configured. Add GEMINI_API_KEY to backend/.env.")
-    return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=20000))
+        raise HTTPException(
+            status_code=500,
+            detail="GEMINI_API_KEY is not set. Add it to backend/.env and restart the server.",
+        )
+    return genai.Client(api_key=api_key)
 
 
 def _build_contents(messages: list[ChatMessage]) -> list[types.Content]:
     contents: list[types.Content] = []
     for msg in messages:
-        text = msg.content.strip()
+        text = (msg.content or "").strip()
         if not text:
             continue
-        role = "user" if msg.role == "user" else "model"
-        contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
+        role_lower = (msg.role or "").strip().lower()
+        if role_lower == "user":
+            gemini_role = "user"
+        elif role_lower in ("assistant", "model"):
+            gemini_role = "model"
+        else:
+            # Ignore client-supplied system messages so brand policies cannot be bypassed.
+            continue
+        contents.append(
+            types.Content(
+                role=gemini_role,
+                parts=[types.Part.from_text(text=text)],
+            )
+        )
     return contents
-
 
 
 @app.get("/api/health")
 def health_check() -> dict[str, Any]:
-    return {"status": "ok", "service": "aria-aura-skincare-backend", "model": DEFAULT_GEMINI_MODEL,
-            "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip())}
+    """Basic health check endpoint for local dev and Render deployment."""
+    return {
+        "status": "ok",
+        "service": "aria-aura-skincare-backend",
+        "model": DEFAULT_GEMINI_MODEL,
+        "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+    }
 
 
 @app.get("/api/orders")
 def list_orders() -> dict[str, Any]:
-    # Phone suffixes are shown only in this explicit demo helper, not in customer lookup responses.
-    return {"orders": list(ORDERS.values()), "count": len(ORDERS)}
+    """Return current mock orders for the frontend sample-orders helper box."""
+    return {
+        "orders": list(ORDERS.values()),
+        "count": len(ORDERS),
+    }
 
 
 @app.post("/api/reset")
 def reset_state() -> dict[str, Any]:
+    """Restore all in-memory mock orders to their initial state."""
     restored = reset_orders()
-    VERIFIED.clear()
-    return {"ok": True, "message": "Mock orders restored to initial state.", "orders": list(restored.values())}
+    return {
+        "ok": True,
+        "message": "Mock orders restored to initial state.",
+        "orders": list(restored.values()),
+    }
 
 
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(request: ChatRequest) -> ChatResponse:
+    """Process a multi-turn conversation with Gemini function calling and latency tracking."""
     start = time.perf_counter()
-    contents = _build_contents(request.messages)
-    if not contents or not any(m.role == "user" and m.content.strip() for m in request.messages):
-        raise HTTPException(status_code=400, detail="Request must include at least one non-empty user message.")
 
-    # A pending cancellation only survives if the newest message is a clear yes.
-    if not affirmative_confirmation(request.messages[-1].content):
-        PENDING_CANCELLATIONS.clear(request.conversation_id)
+    contents = _build_contents(request.messages)
+    if not contents or not any(c.role == "user" for c in contents):
+        raise HTTPException(
+            status_code=400,
+            detail="Request must include at least one non-empty user message.",
+        )
 
     client = _get_gemini_client()
     system_prompt = build_system_prompt(
@@ -131,80 +153,116 @@ def chat(request: ChatRequest) -> ChatResponse:
         reply_length=request.config.reply_length,
         custom_instructions=request.config.custom_instructions,
     )
+
     gen_config = types.GenerateContentConfig(
         system_instruction=system_prompt,
         tools=TOOL_FUNCTIONS,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        temperature=0.3,
+        temperature=0.4,
     )
+
     tools_used: list[ToolUsageRecord] = []
     handoff: dict[str, Any] | None = None
     reply = ""
 
     try:
         for _ in range(MAX_TOOL_ROUNDS):
-            response = client.models.generate_content(model=DEFAULT_GEMINI_MODEL, contents=contents, config=gen_config)
+            response = client.models.generate_content(
+                model=DEFAULT_GEMINI_MODEL,
+                contents=contents,
+                config=gen_config,
+            )
+
             function_calls = response.function_calls or []
             if not function_calls:
                 reply = (response.text or "").strip()
                 break
+
             if not response.candidates or response.candidates[0].content is None:
-                raise HTTPException(status_code=502, detail="Gemini returned an empty function-call candidate.")
+                raise HTTPException(
+                    status_code=502,                
+                    detail="Gemini returned an empty function call candidate.",
+                )
 
             contents.append(response.candidates[0].content)
-            tool_response_parts: list[types.Part] = []
-            for function_call in function_calls:
-                tool_name = function_call.name or ""
-                tool_args = dict(function_call.args) if function_call.args else {}
-                tool_fn = TOOL_MAP.get(tool_name)
+            tool_response_parts = []
+            prev = next((m.content for m in reversed(request.messages[:-1]) if m.role == "assistant"), "")
+            said = " ".join(request.messages[-1].content.lower().replace(",", " ").strip(" .!।").split())
+            yes = {"yes", "yes please", "yes cancel it", "yes please cancel it", "yes cancel", "confirm",
+                   "haan", "haan ji", "haan cancel kar do", "haan ji cancel kar do", "हाँ", "हां", "हाँ जी", "हां जी"}
 
-                if tool_name in ("get_order_details", "cancel_order"):
-                    order_id = str(tool_args.get("order_id", "")).strip().upper()
-                    phone = str(tool_args.get("phone_last_4", "")).strip()
-                    result = TOOL_MAP["get_order_details"](order_id, phone)
-                    if result["ok"]:
-                        VERIFIED[request.conversation_id] = result["order"]
-                        if tool_name == "cancel_order":
-                            confirmed = True
-                            if result["order"]["status"] == "Processing":
-                                confirmed = PENDING_CANCELLATIONS.consume_confirmation(
-                                    request.conversation_id, order_id,
-                                    affirmative_confirmation(request.messages[-1].content))
-                            if confirmed:  # non-Processing orders are refused inside cancel_order
-                                result = TOOL_MAP["cancel_order"](order_id, phone, True)
-                            else:
-                                result = {"ok": False, "confirmation_required": True,
-                                          "error": f"Ask the user for a clear yes to cancel {order_id} ({result['order']['item']})."}
+            for fc in function_calls:
+                tool_name = fc.name or ""
+                tool_args = dict(fc.args) if fc.args else {}
+                tool_fn = TOOL_MAP.get(tool_name)
+                oid = str(tool_args.get("order_id", "")).strip().upper()
+
+                if tool_name == "cancel_order" and (said not in yes or oid not in prev.upper()):
+                    result = {"ok": False, "error": f"Ask the user to confirm cancelling {oid} with a yes."}
                 elif tool_fn is None:
-                    result = {"ok": False, "error": f"Unknown tool requested: {tool_name}"}
+                    result: dict[str, Any] = {
+                        "ok": False,
+                        "error": f"Unknown tool requested: {tool_name}",
+                    }
                 else:
-                    if tool_name == "transfer_to_human":
-                        known = VERIFIED.get(request.conversation_id, {})
-                        tool_args["customer"] = known.get("customer_name", "Unverified caller")
-                        tool_args["order_id"] = known.get("order_id", "N/A")
                     try:
                         result = tool_fn(**tool_args)
-                    except Exception:
-                        result = {"ok": False, "error": f"Tool {tool_name} failed."}
+                    except TypeError as exc:
+                        result = {
+                            "ok": False,
+                            "error": f"Invalid arguments for {tool_name}: {exc}",
+                        }
+                    except Exception as exc:
+                        result = {
+                            "ok": False,
+                            "error": f"Tool {tool_name} failed: {exc}",
+                        }
 
-                if "phone_last_4" in tool_args:
-                    tool_args["phone_last_4"] = "****"
-                tools_used.append(ToolUsageRecord(name=tool_name, args=tool_args, result=result))
-                if tool_name == "transfer_to_human" and result.get("handoff"):
+                tools_used.append(
+                    ToolUsageRecord(
+                        name=tool_name,
+                        args=tool_args,
+                        result=result,
+                    )
+                )
+
+                if (
+                    tool_name == "transfer_to_human"
+                    and isinstance(result, dict)
+                    and result.get("handoff")
+                ):
                     handoff = result["handoff"]
-                tool_response_parts.append(types.Part(function_response=types.FunctionResponse(id=function_call.id, name=tool_name, response=result)))
-            contents.append(types.Content(role="user", parts=tool_response_parts))
+
+                tool_response_parts.append(
+                    types.Part.from_function_response(
+                        name=tool_name,
+                        response=result,
+                    )
+                )
+
+            contents.append(types.Content(role="tool", parts=tool_response_parts))
+
         if not reply:
-            reply = "I’m sorry, I couldn’t complete that response. I can connect you with our support team."
+            if handoff:
+                reply = (
+                    "I have escalated your request to our Aura Skincare support team "
+                    "with a full summary so they can assist you shortly."
+                )
+            else:
+                reply = "I'm sorry, I couldn't complete that response right now. Could you please repeat that?"
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"Gemini error: {type(exc).__name__}: {exc}")
-        done = next((t.result.get("message") for t in tools_used if t.name == "cancel_order" and t.result.get("ok")), None)
-        if done:  # the action already happened, so report it instead of an error
-            return ChatResponse(reply=done, latency_ms=round((time.perf_counter() - start) * 1000), tools_used=tools_used, handoff=handoff)
-        # Avoid exposing provider internals or credentials in public error responses.
-        raise HTTPException(status_code=502, detail="The AI provider could not complete the request. Please try again.") from exc
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini API error: {exc}",
+        ) from exc
 
     latency_ms = round((time.perf_counter() - start) * 1000)
-    return ChatResponse(reply=reply, latency_ms=latency_ms, tools_used=tools_used, handoff=handoff)
+
+    return ChatResponse(
+        reply=reply,
+        latency_ms=latency_ms,
+        tools_used=tools_used,
+        handoff=handoff,
+    )
