@@ -56,7 +56,9 @@ if(!a)return browser();audio=new Audio('data:audio/wav;base64,'+a.audio);audio.o
 function line(who,text,ms){const t=new Date().toLocaleTimeString();call.lines.push({who,text,t,ms});
 if(call.lines.length===1)$('log').innerHTML='';
 $('log').insertAdjacentHTML('beforeend',`<p class="${who==='Aria'?'':'you'}"><b>${who}</b> <small>${t}${ms?', '+(ms/1000).toFixed(1)+'s':''}</small><br>${esc(text)}</p>`);$('log').scrollTop=1e6}
-function idle(){clearTimeout(timer);if(!call)return;status('Listening');timer=setTimeout(async()=>{const c=call;if(!nudged){nudged=true;await speak('Are you still there?');if(call===c&&nudged)idle()}else{await speak('I will end the call for now. Thank you for calling Aura Skincare.');if(call===c&&nudged)end()}},9000)}
+// Silence lines follow the language of Aria's latest reply
+const pick=(en,hi)=>/[\u0900-\u097f]/.test(call?.lines.filter(l=>l.who==='Aria'&&!l.text.startsWith('Used tool')).at(-1)?.text||'')?hi:en;
+function idle(){clearTimeout(timer);if(!call)return;status('Listening');timer=setTimeout(async()=>{const c=call;if(!nudged){nudged=true;await speak(pick('Are you still there?','क्या आप अभी लाइन पर हैं?'));if(call===c&&nudged)idle()}else{await speak(pick('I will end the call for now. Thank you for calling Aura Skincare.','मैं अभी कॉल समाप्त कर रही हूँ। Aura Skincare को कॉल करने के लिए धन्यवाद।'));if(call===c&&nudged)end()}},9000)}
 async function speak(t,t0){const c=call;await say(t,S.voice,()=>{if(call===c)line('Aria',t,t0&&Math.round(performance.now()-t0))});if(speaking===t){last=t;lastEnd=Date.now();speaking=''}}
 async function heard(text){const t0=performance.now(),n=++seq,c=call;nudged=false;clearTimeout(timer);line('Customer',text);status('Thinking');
 try{const r=await post('/api/chat',{callId:c.id,text,settings:S});if(call!==c)return;

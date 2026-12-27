@@ -18,4 +18,8 @@ for(const [said,ok] of [['yes',true],['yes, cancel my order ORD-103',true],['haa
   u.turn=1;m.runTool(u,'cancel_order',{order_id:'103'});u.turn=2;u.said=said;
   assert.strictEqual(!!m.runTool(u,'cancel_order',{order_id:'103'}).cancelled,ok,said);
 }
+const{guard}=require('./server');
+assert(!/set up/.test(guard("Got it, I'll set up the return for tomorrow.",null)),'no invented return');
+assert(!/process the refund/.test(guard("We'll pick up the toner and process the refund.",null)),'no invented refund');
+for(const ok of ["I'll pull up your order.","I can't arrange returns myself.","Returns are accepted within 7 days."])assert.strictEqual(guard(ok,null),ok);
 console.log('All rule tests passed');

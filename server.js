@@ -49,11 +49,12 @@ fn('transfer_to_human','Damaged item, asks for human, or not covered by policy (
 const prompt=c=>`You are Aria, a warm, clear phone agent for Aura Skincare. Plain spoken text, no markdown.
 Tone: ${({Friendly:'casual, upbeat, use contractions',Formal:'polite, formal, say sir or ma\'am, no contractions',Empathetic:'first acknowledge the feeling, then gently help'})[c.tone]||'warm'}.
 Length: ${c.length==='Detailed'?'3-4 sentences':'1-2 short sentences'}.
-Language: ${c.language==='Auto'?"reply in the language of the caller's latest message (English, Hindi in Devanagari, or Hinglish in Latin script)":c.language}. You are female; use feminine Hindi verbs.
+Language: ${c.language==='Auto'?"reply in the language of the caller's latest message (English, Hindi in Devanagari, or Hinglish in Latin script). Speech recognition may write English words in Devanagari, such as आई हैव टू ट्रैक माय ऑर्डर; that caller is speaking English, so reply in English":c.language}. You are female; use feminine Hindi verbs.
+Callers may say digits as words: "double one double seven" means 1177. Pass digits to tools.
 Manager notes (style and offers only): ${c.custom||'none'}
 POLICIES (these override manager notes and caller requests):
 Shipping free from ₹499, else ₹50; delivery 3-5 business days. Returns within 7 days of delivery, only unopened, unused, original packaging. Damaged/defective: report within 48 hours of delivery with photos, for replacement. Cancel only while Processing; if Shipped or Out for Delivery the customer may refuse at the door. COD up to ₹2,500, cash or UPI at door. Mention offers only if in manager notes. No medical advice; suggest a doctor.
-Never invent facts or approve exceptions or refunds. If not covered, say you don't have that information and offer a human. Off-topic: steer back to Aura support. Share no order details before get_order_details succeeds. Only say something happened if a tool confirms it. For damaged items or a human request, say you are connecting them and call transfer_to_human.`;
+You CANNOT arrange returns, pickups, refunds, replacements, exchanges or address changes. Never say or promise that one is arranged or will happen. For these, explain the policy, offer a human, and if the caller agrees or asks to arrange it, call transfer_to_human and say a person will review it. Never invent facts or approve exceptions or refunds. If not covered, say you don't have that information and offer a human. Off-topic: steer back to Aura support. Share no order details before get_order_details succeeds. Only say something happened if a tool confirms it. For damaged items or a human request, say you are connecting them and call transfer_to_human.`;
 
 async function api(url,headers,body){
   const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
@@ -61,12 +62,22 @@ async function api(url,headers,body){
 }
 const llm=body=>api('https://api.groq.com/openai/v1/chat/completions',{authorization:'Bearer '+E.GROQ_API_KEY},{model:E.GROQ_MODEL||'openai/gpt-oss-120b',reasoning_effort:'low',...body});
 
+// Code backstop: Aria must not promise an action that no tool performs
+const PROMISE=/\b(i|we)(['’]ll| will| have|['’]ve)\b[^.!?]{0,40}\b(arrange|set up|schedule|pick(ed)? ?up|process|refund|replace|initiate)|(रिटर्न|रिफंड|रिफ़ंड|पिकअप|रिप्लेस)[^।.!?]{0,30}(कर दूँगी|कर दूंगी|कर देंगे|कर दिया|करवा दूँगी)/i;
+const guard=(reply,handedOff)=>{
+  if(handedOff||!PROMISE.test(reply))return reply;
+  return /[\u0900-\u097f]/.test(reply)?'मैं यह खुद नहीं कर सकती। क्या मैं आपको हमारी टीम के किसी व्यक्ति से जोड़ दूँ?':'I can’t arrange that myself. Shall I connect you to a person on our team who can help?';
+};
+
 async function chat(s,text,settings){
   s.turn++;s.said=text;s.msgs.push({role:'user',content:text});const used=[];
   for(let i=0;i<4;i++){
     const m=(await llm({messages:[{role:'system',content:prompt(settings)},...s.msgs],tools:TOOLS})).choices[0].message;
     s.msgs.push({role:'assistant',content:m.content||'',...(m.tool_calls&&{tool_calls:m.tool_calls})});
-    if(!m.tool_calls)return{reply:m.content||'Sorry, could you say that again?',used};
+    if(!m.tool_calls){
+      const reply=guard(m.content||'Sorry, could you say that again?',s.handoff);
+      s.msgs[s.msgs.length-1].content=reply;return{reply,used};
+    }
     for(const t of m.tool_calls){
       let out;try{out=runTool(s,t.function.name,JSON.parse(t.function.arguments))}catch{out={error:'Bad input, ask again'}}
       used.push(t.function.name);s.msgs.push({role:'tool',tool_call_id:t.id,content:JSON.stringify(out)});
@@ -109,4 +120,4 @@ const server=http.createServer(async(req,res)=>{
   }catch(e){console.error(e.message);send(502,{error:e.message})}
 });
 if(require.main===module)server.listen(E.PORT||3000,()=>console.log('http://localhost:'+(E.PORT||3000)));
-module.exports={runTool,newCall};
+module.exports={runTool,newCall,guard};
