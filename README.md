@@ -1,42 +1,54 @@
 # Aria: voice support agent for Aura Skincare
 
-**Live app:** ADD-YOUR-RENDER-LINK (use Chrome; headphones recommended)
+**Live app:** https://aura-skincare-voice-agent-1-uzsb.onrender.com/
 
-The app runs on a free server that sleeps when idle, so the first load can take about a minute.
+Use Chrome, preferably with headphones. The free server sleeps when idle, so the first load can take about a minute.
 
 ## What it does
-- Hands-free voice calls in English, Hindi and Hinglish, with a typing fallback
-- Order lookup after matching the order ID and last 4 phone digits
-- Cancellation only for Processing orders, after a clear yes
-- Handoff card for damaged items and requests for a person (simulated)
+- Hands-free voice calls in English, Hindi and Hinglish, with typing as a fallback
+- Shows order details only after the order ID and last 4 phone digits match
+- Cancels only Processing orders, after a clear yes (checked in code)
+- Shows a handoff card for damaged items or requests for a human (simulated)
 - Controls for speed, tone, voice, language, reply length and custom instructions
-- Call record, call history and a manager dashboard
+- Call records, call history and a manager dashboard
+
+## Test orders
+| Order | Phone digits | Status | Try |
+|---|---|---|---|
+| ORD-101 | 4321 | Out for Delivery | "Where is my order?" |
+| ORD-103 | 1177 | Processing | "Cancel my order", then "Yes" |
+| ORD-105 | 7345 | Shipped | Cancellation is refused |
+| ORD-106 | 2468 | Delivered | "It arrived broken" |
 
 ## Setup
-1. Install Node 20.12 or newer.
+1. Install Node.js 20.12 or newer.
 2. Copy `.env.example` to `.env` and add `GROQ_API_KEY` and `SARVAM_API_KEY`.
 3. Run `npm test`, then `npm start`.
 4. Open http://localhost:3000 in Chrome.
 
-## Deploy (Render web service)
-Build command `npm install`, start command `npm start`, and set both API keys as environment variables.
+To deploy on Render, create a web service with build command `npm install`, start command `npm start`, and both keys as environment variables.
 
 ## Architecture
 ```mermaid
 flowchart LR
-  Mic --> STT[Chrome speech recognition] --> S[Node server]
-  S <--> LLM[Groq LLM]
-  S --> T[Order tools with rules in code]
+  Mic[Microphone] --> VAD[Volume-based speech detection]
+  VAD --> STT[Whisper on Groq]
+  STT --> S[Node server]
+  S <--> LLM[LLM on Groq]
+  S <--> T[Order tools with rules in code]
   S --> TTS[Sarvam Bulbul v3] --> Speaker
-  S --> R[Call record] --> H[Browser history]
+  S --> R[Call record] --> H[History in browser]
 ```
 
-## Section 4: Manager dashboard
-It helps the support manager see how many calls were handled, how many were resolved, the top reasons and which calls need follow-up. I chose it because the manager can spot problem calls without reading every transcript.
+## Extra feature: manager dashboard
+It is for Aura's support manager. It shows calls handled, the share resolved, top call reasons and calls needing follow-up.
+I chose it so the manager can find problem calls without reading every transcript.
 
-## Limitations
-- Speech recognition is Chrome's and needs an internet connection. Auto mode listens in Hindi, so English may appear in Devanagari.
+## Limitations and what is missing
+- Speech detection uses microphone volume, so loud noise can be taken as speech, and the first moment of an interruption can be lost.
+- Without headphones, Aria may hear her own voice.
 - Replies can take longer than 2 seconds, especially when a tool is used.
-- Interrupting needs two or more words, or "stop" or "wait". Without headphones Aria may hear herself.
-- Aria cannot arrange returns or refunds. The check that blocks such promises in her replies only catches some wordings.
+- There is no limit on wrong phone-digit attempts and no rate limit on the APIs.
+- The silence check-in is in English or Hindi only, not Hinglish.
+- The check that blocks false promises (returns, refunds) catches only some wordings.
 - Orders and active calls are held in memory and reset when the server restarts. Call history is stored per browser.
