@@ -24,7 +24,7 @@ pre{white-space:pre-wrap;font-size:12px}table{width:100%;font-size:12px;border-c
 <label>Tone<select id="tone"><option>Friendly<option>Formal<option>Empathetic</select></label>
 <label>Voice<select id="voice"><option value="priya">Priya<option value="ishita">Ishita</select></label>
 <button data-v="priya">Preview Priya</button> <button data-v="ishita">Preview Ishita</button>
-<label>Language (applies from next call)<select id="language"><option value="Auto">Auto-detect<option>English<option>Hindi<option>Hinglish</select></label>
+<label>Language (applies from next turn)<select id="language"><option value="Auto">Auto-detect<option>English<option>Hindi<option>Hinglish</select></label>
 <label>Reply length<select id="length"><option>Short<option>Detailed</select></label>
 <label>Custom instructions<textarea id="custom" rows="3" maxlength="600"></textarea></label><button id="def">Reset to default</button></section>
 <section><h2>Test helper</h2><table id="orders"></table><button id="reset">Reset demo data</button></section>
@@ -57,7 +57,7 @@ function line(who,text,ms){const t=new Date().toLocaleTimeString();call.lines.pu
 if(call.lines.length===1)$('log').innerHTML='';
 $('log').insertAdjacentHTML('beforeend',`<p class="${who==='Aria'?'':'you'}"><b>${who}</b> <small>${t}${ms?', '+(ms/1000).toFixed(1)+'s':''}</small><br>${esc(text)}</p>`);$('log').scrollTop=1e6}
 // Silence lines follow the language of Aria's latest reply
-const pick=(en,hi)=>/[\u0900-\u097f]/.test(call?.lines.filter(l=>l.who==='Aria'&&!l.text.startsWith('Used tool')).at(-1)?.text||'')?hi:en;
+const pick=(en,hi)=>S.language==='Hinglish'?(hi.includes('समाप्त')?'Main ab call end kar rahi hoon. Aura Skincare ko call karne ke liye thank you.':'Kya aap abhi bhi line par hain?'):/[\u0900-\u097f]/.test(call?.lines.filter(l=>l.who==='Aria'&&!l.text.startsWith('Used tool')).at(-1)?.text||'')?hi:en;
 function idle(){clearTimeout(timer);if(!call)return;status('Listening');timer=setTimeout(async()=>{const c=call;if(!nudged){nudged=true;await speak(pick('Are you still there?','क्या आप अभी लाइन पर हैं?'));if(call===c&&nudged)idle()}else{await speak(pick('I will end the call for now. Thank you for calling Aura Skincare.','मैं अभी कॉल समाप्त कर रही हूँ। Aura Skincare को कॉल करने के लिए धन्यवाद।'));if(call===c&&nudged)end()}},9000)}
 async function speak(t,t0){const c=call;await say(t,S.voice,()=>{if(call===c)line('Aria',t,t0&&Math.round(performance.now()-t0))});if(speaking===t){last=t;lastEnd=Date.now();speaking=''}}
 async function heard(text){const t0=performance.now(),n=++seq,c=call;nudged=false;clearTimeout(timer);line('Customer',text);status('Thinking');
