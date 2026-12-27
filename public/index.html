@@ -1,0 +1,99 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aria, Aura Skincare</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<style>
+:root{--ink:#10241f;--leaf:#0f4a3c;--mist:#e6efea;--amber:#eda63a;--rose:#c9505f}
+*{box-sizing:border-box}body{margin:0;background:var(--mist);color:var(--ink);font:15px 'Bricolage Grotesque',sans-serif}
+main{display:grid;gap:16px;padding:16px;max-width:1200px;margin:auto;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+section{background:#fff;border-radius:20px;padding:18px;overflow:auto}.stage{background:var(--leaf);color:#fff;text-align:center}
+h1{margin:0;font-size:30px}h2{margin:0 0 10px;font-size:18px}
+#orb{width:170px;height:170px;margin:30px auto;background:radial-gradient(circle at 35% 30%,#fff3d6,var(--amber) 55%,#b96f16);border-radius:46% 54% 52% 48%}
+button,select,textarea{font:inherit;border-radius:10px;border:1px solid #b7cbc1;padding:8px 14px;background:#fff;color:var(--ink)}
+button{cursor:pointer}.go{background:var(--amber);border:0;font-weight:700}label{display:block;margin:10px 0}select,textarea,input[type=range]{width:100%}
+#err{color:#fff;background:var(--rose);border-radius:10px;padding:8px}#err:empty{display:none}
+#log{max-height:420px;overflow:auto}#log p{margin:6px 0;padding:8px 12px;border-radius:12px;background:var(--mist)}#log p.you{background:#fdf0d8}small{opacity:.65}
+pre{white-space:pre-wrap;font-size:12px}table{width:100%;font-size:12px;border-collapse:collapse}td{padding:4px;border-top:1px solid var(--mist)}
+</style>
+<main>
+<section class="stage"><h1>Aria</h1>Aura Skincare support<div id="orb"></div><h2 id="status" aria-live="polite">Ready</h2>
+<button class="go" id="start">Start Call</button> <button id="end" disabled>End Call</button><p id="err" role="alert"></p><div id="hand"></div></section>
+<section><h2>Live transcript</h2><div id="log">Start a call to see the conversation here.</div><small id="hear"></small>
+<form id="type" style="display:flex;gap:8px;margin-top:10px"><input id="msg" placeholder="Or type your message" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid #b7cbc1"><button>Send</button></form></section>
+<section><h2>Voice controls</h2>
+<label>Speed <b id="sv"></b><input type="range" id="speed" min="0.7" max="1.3" step="0.05"></label>
+<label>Tone<select id="tone"><option>Friendly<option>Formal<option>Empathetic</select></label>
+<label>Voice<select id="voice"><option value="priya">Priya<option value="ishita">Ishita</select></label>
+<button data-v="priya">Preview Priya</button> <button data-v="ishita">Preview Ishita</button>
+<label>Language (applies from next call)<select id="language"><option value="Auto">Auto-detect<option>English<option>Hindi<option>Hinglish</select></label>
+<label>Reply length<select id="length"><option>Short<option>Detailed</select></label>
+<label>Custom instructions<textarea id="custom" rows="3" maxlength="600"></textarea></label><button id="def">Reset to default</button></section>
+<section><h2>Test helper</h2><table id="orders"></table><button id="reset">Reset demo data</button></section>
+<section><h2>Manager dashboard</h2><div id="dash"></div></section>
+<section><h2>Call history</h2><div id="hist"></div><div id="detail"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id),SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const DEF={speed:1,tone:'Friendly',voice:'priya',language:'Auto',length:'Short',custom:''};
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])}catch{return d}};
+let S={...DEF,...load('aria_s',{})},H=load('aria_h',[]),call=null,rec,audio,done,timer,nudged,speaking='',seq=0,gen=0,last='',lastEnd=0;
+if(!['priya','ishita'].includes(S.voice))S.voice='priya';
+const esc=t=>String(t??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+const post=async(u,b)=>{const r=await fetch(u,{method:'POST',body:JSON.stringify(b),signal:AbortSignal.timeout(30000)}),j=await r.json();if(!r.ok)throw Error(j.error);return j};
+function paint(){for(const k in DEF)$(k).value=S[k];$('sv').textContent=S.speed+'x'}
+for(const k in DEF)$(k).oninput=e=>{S[k]=k==='speed'?+e.target.value:e.target.value;localStorage.aria_s=JSON.stringify(S);paint()};
+$('def').onclick=()=>{S={...DEF};localStorage.removeItem('aria_s');paint()};
+let tween;function status(t){$('status').textContent=t;if(!window.gsap)return;tween?.kill();gsap.set('#orb',{scale:1,rotation:0});
+if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+const m={Listening:{scale:1.08,duration:1.4},Thinking:{rotation:360,duration:1.6,ease:'none',yoyo:false},Speaking:{scale:1.18,borderRadius:'56% 44% 40% 60%',duration:.35}}[t];
+if(m)tween=gsap.to('#orb',{repeat:-1,yoyo:true,...m})}
+function stop(){gen++;if(speaking){last=speaking;lastEnd=Date.now()}audio?.pause();speechSynthesis.cancel();speaking='';done?.()}
+async function say(text,voice=S.voice,onStart){stop();const g=gen;let a;
+try{a=await post('/api/tts',{text,voice,speed:S.speed,hindi:/[\u0900-\u097f]/.test(text)||S.language==='Hinglish'})}catch(e){$('err').textContent='Voice provider is down, using the browser voice. '+e.message}
+if(g!==gen)return;
+return new Promise(res=>{done=res;speaking=text;status('Speaking');onStart?.();
+const browser=()=>{const u=new SpeechSynthesisUtterance(text);u.rate=S.speed;u.pitch=voice==='ishita'?.9:1.15;u.lang=/[\u0900-\u097f]/.test(text)?'hi-IN':'en-IN';u.onend=u.onerror=res;speechSynthesis.speak(u)};
+if(!a)return browser();audio=new Audio('data:audio/wav;base64,'+a.audio);audio.onended=res;audio.play().catch(browser)})}
+function line(who,text,ms){const t=new Date().toLocaleTimeString();call.lines.push({who,text,t,ms});
+if(call.lines.length===1)$('log').innerHTML='';
+$('log').insertAdjacentHTML('beforeend',`<p class="${who==='Aria'?'':'you'}"><b>${who}</b> <small>${t}${ms?', '+(ms/1000).toFixed(1)+'s':''}</small><br>${esc(text)}</p>`);$('log').scrollTop=1e6}
+function idle(){clearTimeout(timer);if(!call)return;status('Listening');timer=setTimeout(async()=>{const c=call;if(!nudged){nudged=true;await speak('Are you still there?');if(call===c&&nudged)idle()}else{await speak('I will end the call for now. Thank you for calling Aura Skincare.');if(call===c&&nudged)end()}},9000)}
+async function speak(t,t0){const c=call;await say(t,S.voice,()=>{if(call===c)line('Aria',t,t0&&Math.round(performance.now()-t0))});if(speaking===t){last=t;lastEnd=Date.now();speaking=''}}
+async function heard(text){const t0=performance.now(),n=++seq,c=call;nudged=false;clearTimeout(timer);line('Customer',text);status('Thinking');
+try{const r=await post('/api/chat',{callId:c.id,text,settings:S});if(call!==c)return;
+r.used.forEach(u=>line('Aria','Used tool: '+u));
+if(r.handoff)$('hand').innerHTML='<h2>Connecting to a human (simulated)</h2>'+Object.entries(r.handoff).map(([k,v])=>`<p><b>${k}</b>: ${esc(v)}</p>`).join('');
+orders();if(n!==seq)return;await speak(r.reply,t0)}catch(e){$('err').textContent='Could not get a reply: '+e.message}if(n===seq&&call===c)idle()}
+const words=t=>t.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+const echo=t=>{const ref=speaking||(Date.now()-lastEnd<1200?last:''),a=new Set(words(ref)),w=words(t);return ref&&(speaking||w.length>2)&&w.filter(x=>a.has(x)).length>w.length*.6};
+let buf='',sendT;
+function begin(){$('err').textContent='';call={id:crypto.randomUUID(),no:'CALL-'+String(H.length+1).padStart(4,'0'),lines:[]};nudged=false;buf='';$('hand').innerHTML='';$('start').disabled=true;$('end').disabled=false}
+function flush(){const t=buf.trim();buf='';$('hear').textContent='';if(t&&call)heard(t)}
+function listen(){
+if(!SR)return $('err').textContent='Voice needs Chrome. You can still type.';
+rec=new SR();rec.continuous=rec.interimResults=true;rec.lang=['English','Hinglish'].includes(S.language)?'en-IN':'hi-IN';
+rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i],t=r[0].transcript.trim();if(!t||echo(t))continue;
+clearTimeout(timer);clearTimeout(sendT);$('hear').textContent='Hearing: '+(buf+' '+t).trim();
+if(speaking&&(words(t).length>1||/^(stop|wait|ruko|रुको)$/i.test(t)))stop();
+if(!speaking){nudged=false;if(r.isFinal)buf+=' '+t;else timer=setTimeout(idle,6000)}
+if(buf)sendT=setTimeout(flush,r.isFinal?850:2000)}};
+rec.onerror=e=>{if(!['no-speech','aborted'].includes(e.error))$('err').textContent='Speech recognition error: '+e.error+'. You can type instead.'};
+rec.onend=()=>{const r=rec;if(call)setTimeout(()=>{try{call&&rec===r&&r.start()}catch{}},250)};rec.start()}
+$('type').onsubmit=e=>{e.preventDefault();const t=$('msg').value.trim();if(!t)return;$('msg').value='';if(!call){begin();listen()}clearTimeout(sendT);buf='';stop();heard(t)};
+$('start').onclick=async()=>{$('err').textContent='';
+try{(await navigator.mediaDevices.getUserMedia({audio:true})).getTracks().forEach(t=>t.stop())}catch{return $('err').textContent='Microphone is blocked. Allow it in the address bar and try again, or type below.'}
+begin();listen();
+await speak('Hi, this is Aria from Aura Skincare. How can I help you today?');idle()};
+async function end(){const c=call;if(!c)return;call=null;clearTimeout(timer);clearTimeout(sendT);rec?.stop();stop();status('Saving record');$('end').disabled=true;
+let r;try{r=await post('/api/end',{callId:c.id})}catch(e){r={call_summary:'Record unavailable: '+e.message,tools_used:[]}}
+H.unshift({record:{call_id:c.no,...r,voice_settings:{speed:S.speed,tone:S.tone,reply_length:S.length}},lines:c.lines});
+localStorage.aria_h=JSON.stringify(H);history_();open_(0);status('Ready');$('start').disabled=false}
+$('end').onclick=end;
+function open_(i){const h=H[i];$('detail').innerHTML=`<pre>${esc(JSON.stringify(h.record,null,2))}</pre>`+h.lines.map(l=>`<p><small>${l.t}</small> <b>${l.who}</b>: ${esc(l.text)}</p>`).join('')}
+function history_(){$('hist').innerHTML=H.map((h,i)=>`<button onclick="open_(${i})">${esc(h.record.call_id)} ${esc(h.record.resolution_status)}</button> `).join('')||'No calls yet.';
+const n=H.length,top={};H.forEach(h=>{const k=h.record.customer_intent||'UNKNOWN';top[k]=(top[k]||0)+1});
+$('dash').innerHTML=`<p>Calls handled: <b>${n}</b></p><p>Resolved: <b>${n?Math.round(100*H.filter(h=>h.record.resolution_status==='RESOLVED').length/n):0}%</b></p><p>Top reasons: ${esc(Object.entries(top).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${k} (${v})`).join(', ')||'none yet')}</p><p>Needs follow-up: ${esc(H.filter(h=>h.record.resolution_status!=='RESOLVED').map(h=>h.record.call_id).join(', ')||'none')}</p>`}
+async function orders(list){try{list=list||await(await fetch('/api/orders')).json();$('orders').innerHTML=list.map(o=>`<tr><td><b>${o.id}</b><td>${o.phone}<td>${o.item}<td>${o.status}`).join('')}catch{$('err').textContent='Server is not reachable.'}}
+$('reset').onclick=async()=>orders(await post('/api/reset',{}));
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>say('Hi, I am Aria from Aura Skincare.',b.dataset.v).then(()=>{speaking='';status('Ready')}));
+paint();history_();orders();
+</script>
