@@ -59,7 +59,7 @@ $('log').insertAdjacentHTML('beforeend',`<p class="${who==='Aria'?'':'you'}"><b>
 // Silence lines follow the language of Aria's latest reply
 const pick=(en,hi)=>/[\u0900-\u097f]/.test(call?.lines.filter(l=>l.who==='Aria'&&!l.text.startsWith('Used tool')).at(-1)?.text||'')?hi:en;
 function idle(){clearTimeout(timer);if(!call)return;status('Listening');timer=setTimeout(async()=>{const c=call;if(!nudged){nudged=true;await speak(pick('Are you still there?','क्या आप अभी लाइन पर हैं?'));if(call===c&&nudged)idle()}else{await speak(pick('I will end the call for now. Thank you for calling Aura Skincare.','मैं अभी कॉल समाप्त कर रही हूँ। Aura Skincare को कॉल करने के लिए धन्यवाद।'));if(call===c&&nudged)end()}},9000)}
-async function speak(t,t0){const c=call;await say(t,S.voice,()=>{if(call===c)line('Aria',t,t0&&Math.round(performance.now()-t0))});if(speaking===t){last=t;lastEnd=Date.now();speaking=''}}
+async function speak(t,t0){const c=call;await say(t,S.voice,()=>{if(call===c)line('Aria',t,t0&&Math.round(performance.now()-t0))});if(speaking===t){last=t;lastEnd=Date.now();speaking='';startClip()}}
 async function heard(text){const t0=performance.now(),n=++seq,c=call;nudged=false;clearTimeout(timer);line('Customer',text);status('Thinking');
 try{const r=await post('/api/chat',{callId:c.id,text,settings:S});if(call!==c)return;
 r.used.forEach(u=>line('Aria','Used tool: '+u));
@@ -67,25 +67,31 @@ if(r.handoff)$('hand').innerHTML='<h2>Connecting to a human (simulated)</h2>'+Ob
 orders();if(n!==seq)return;await speak(r.reply,t0)}catch(e){$('err').textContent='Could not get a reply: '+e.message}if(n===seq&&call===c)idle()}
 const words=t=>t.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
 const echo=t=>{const ref=speaking||(Date.now()-lastEnd<1200?last:''),a=new Set(words(ref)),w=words(t);return ref&&(speaking||w.length>2)&&w.filter(x=>a.has(x)).length>w.length*.6};
-let buf='',sendT;
+let buf='',sendT,mic,clip;
+// Record what the caller says, starting each time Aria finishes speaking
+function startClip(){clip=null;if(!mic||!call||!window.MediaRecorder)return;const parts=[],r=new MediaRecorder(mic,{mimeType:'audio/webm'});r.ondataavailable=e=>parts.push(e.data);r.start();clip={r,parts}}
+async function better(c,fallback){const k=clip;clip=null;if(!k||k.r.state==='inactive')return fallback;
+try{await new Promise(f=>{k.r.onstop=f;k.r.stop()});
+const audio=await new Promise(f=>{const fr=new FileReader();fr.onload=()=>f(fr.result.split(',')[1]);fr.readAsDataURL(new Blob(k.parts))});
+const{text}=await post('/api/stt',{audio,language:S.language});return text?.trim()||fallback}catch{return fallback}}
 function begin(){$('err').textContent='';call={id:crypto.randomUUID(),no:'CALL-'+String(H.length+1).padStart(4,'0'),lines:[]};nudged=false;buf='';$('hand').innerHTML='';$('start').disabled=true;$('end').disabled=false}
-function flush(){const t=buf.trim();buf='';$('hear').textContent='';if(t&&call)heard(t)}
+async function flush(){const t=buf.trim(),c=call;buf='';$('hear').textContent='';if(!t||!c)return;status('Thinking');clearTimeout(timer);const text=await better(c,t);if(call===c)heard(text)}
 function listen(){
 if(!SR)return $('err').textContent='Voice needs Chrome. You can still type.';
 rec=new SR();rec.continuous=rec.interimResults=true;rec.lang=['English','Hinglish'].includes(S.language)?'en-IN':'hi-IN';
 rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i],t=r[0].transcript.trim();if(!t||echo(t))continue;
 clearTimeout(timer);clearTimeout(sendT);$('hear').textContent='Hearing: '+(buf+' '+t).trim();
-if(speaking&&(words(t).length>1||/^(stop|wait|ruko|रुको)$/i.test(t)))stop();
+if(speaking&&(words(t).length>1||/^(stop|wait|ruko|रुको)$/i.test(t))){stop();clip=null}
 if(!speaking){nudged=false;if(r.isFinal)buf+=' '+t;else timer=setTimeout(idle,6000)}
 if(buf)sendT=setTimeout(flush,r.isFinal?850:2000)}};
 rec.onerror=e=>{if(!['no-speech','aborted'].includes(e.error))$('err').textContent='Speech recognition error: '+e.error+'. You can type instead.'};
 rec.onend=()=>{const r=rec;if(call)setTimeout(()=>{try{call&&rec===r&&r.start()}catch{}},250)};rec.start()}
 $('type').onsubmit=e=>{e.preventDefault();const t=$('msg').value.trim();if(!t)return;$('msg').value='';if(!call){begin();listen()}clearTimeout(sendT);buf='';stop();heard(t)};
 $('start').onclick=async()=>{$('err').textContent='';
-try{(await navigator.mediaDevices.getUserMedia({audio:true})).getTracks().forEach(t=>t.stop())}catch{return $('err').textContent='Microphone is blocked. Allow it in the address bar and try again, or type below.'}
+try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}catch{return $('err').textContent='Microphone is blocked. Allow it in the address bar and try again, or type below.'}
 begin();listen();
 await speak('Hi, this is Aria from Aura Skincare. How can I help you today?');idle()};
-async function end(){const c=call;if(!c)return;call=null;clearTimeout(timer);clearTimeout(sendT);rec?.stop();stop();status('Saving record');$('end').disabled=true;
+async function end(){const c=call;if(!c)return;call=null;clearTimeout(timer);clearTimeout(sendT);rec?.stop();clip=null;mic?.getTracks().forEach(t=>t.stop());mic=null;stop();status('Saving record');$('end').disabled=true;
 let r;try{r=await post('/api/end',{callId:c.id})}catch(e){r={call_summary:'Record unavailable: '+e.message,tools_used:[]}}
 H.unshift({record:{call_id:c.no,...r,voice_settings:{speed:S.speed,tone:S.tone,reply_length:S.length}},lines:c.lines});
 localStorage.aria_h=JSON.stringify(H);history_();open_(0);status('Ready');$('start').disabled=false}

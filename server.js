@@ -89,6 +89,17 @@ async function chat(s,text,settings){
   return{reply:'Sorry, could you say that again?',used};
 }
 
+// Whisper on Groq: more accurate than the browser's own transcript
+async function transcribe(audio,language){
+  const form=new FormData();
+  form.append('file',new Blob([Buffer.from(String(audio),'base64')],{type:'audio/webm'}),'speech.webm');
+  form.append('model','whisper-large-v3-turbo');form.append('temperature','0');
+  form.append('prompt','Aura Skincare support call. Order ID like ORD, last four phone digits, cancel, return.');
+  const code={English:'en',Hindi:'hi'}[language];if(code)form.append('language',code);
+  const r=await fetch('https://api.groq.com/openai/v1/audio/transcriptions',{method:'POST',headers:{authorization:'Bearer '+E.GROQ_API_KEY},body:form,signal:AbortSignal.timeout(6000)});
+  if(!r.ok)throw Error(`Speech provider error ${r.status}`);return (await r.json()).text;
+}
+
 async function record(s){
   let a={};try{
     const r=await llm({response_format:{type:'json_object'},messages:[{role:'user',content:'Return JSON with customer_intent (UPPER_SNAKE), resolved (boolean), language (English|Hindi|Hinglish), customer_sentiment (POSITIVE|NEUTRAL|NEGATIVE), call_summary. Call: '+JSON.stringify(s.msgs)}]});
@@ -105,9 +116,10 @@ const server=http.createServer(async(req,res)=>{
       if(req.url==='/api/orders')return send(200,orders);
       return send(200,fs.readFileSync(path.join(__dirname,'public/index.html')),'text/html; charset=utf-8');
     }
-    let raw='';for await(const c of req){raw+=c;if(raw.length>2e4)return send(413,{error:'Too large'})}
+    let raw='';for await(const c of req){raw+=c;if(raw.length>(req.url==='/api/stt'?3e6:2e4))return send(413,{error:'Too large'})}
     const b=JSON.parse(raw||'{}');
     if(req.url==='/api/reset'){orders=fresh();return send(200,orders)}
+    if(req.url==='/api/stt')return send(200,{text:await transcribe(b.audio,b.language)});
     if(req.url==='/api/tts'){
       const r=await api('https://api.sarvam.ai/text-to-speech',{'api-subscription-key':E.SARVAM_API_KEY},{text:String(b.text).slice(0,1500),model:'bulbul:v3',speaker:b.voice==='ishita'?'ishita':'priya',pace:Math.min(1.3,Math.max(.7,+b.speed||1)),target_language_code:b.hindi?'hi-IN':'en-IN'});
       return send(200,{audio:r.audios[0]});
